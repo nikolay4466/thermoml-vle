@@ -1,4 +1,13 @@
 __pycache__/
 *.py[cod]
 .venv/
+.pytest_cache/
+/catalog/
+/ThermoML_data/
+/results*/
+/demo_results/
+/check*/
 /extracted_points.csv
+*.log
+.processing.lock
+.run-*/
