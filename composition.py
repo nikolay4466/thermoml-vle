@@ -17,9 +17,7 @@ def component_order(data, block, metadata=None):
             component_id, original_position = links[str(org)]
             if original_position != position:
                 raise ValueError(f'Неверная исходная позиция компонента {org}')
-            if ids[str(org)] != component_id and not (
-                ids[str(org)].startswith('UNRESOLVED_') and component_id.startswith('UNRESOLVED_')
-            ):
+            if ids[str(org)] != component_id:
                 raise ValueError(f'Несовпадение component_id для компонента {org}')
             ids[str(org)] = component_id
     elif metadata and any(k.startswith('component_') for k in metadata):
@@ -50,13 +48,15 @@ def apply_composition(point, orgs, ids):
         values = {str(k): v for k, v in point[field].items()}
         if set(values) - set(map(str, orgs)):
             raise ValueError('Состав ссылается на компонент вне блока')
-        if len(orgs) != 2:
+        if len(orgs) not in (2, 3):
             continue
         for i, org in enumerate(orgs, 1):
             key = f'{phase}{i}'
             point[key] = values.get(str(org))
             if point[key] is not None:
                 point['origins'][key] = list(point['origins'].get(f'{field}[{org}]', []))
+        if len(orgs) == 3:
+            continue
         for i, other in [(1, 2), (2, 1)]:
             key, other_key = f'{phase}{i}', f'{phase}{other}'
             if point[key] is None and point[other_key] is not None:

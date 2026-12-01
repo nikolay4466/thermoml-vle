@@ -34,7 +34,7 @@ class ParserTests(unittest.TestCase):
         compound = self.data['Compound'][0].copy()
         self.assertEqual(make_component_id(compound), compound.pop('sStandardInChIKey'))
         self.assertEqual(make_component_id(compound), sha(compound.pop('sStandardInChI')))
-        self.assertEqual(make_component_id(compound), 'UNRESOLVED_' + sha('1,1,2,2-tetrachloroethaneC2H2Cl4'))
+        self.assertEqual(make_component_id(compound), 'UNRESOLVED_' + sha('1,1,2,2-tetrachloroethane_C2H2Cl4'))
 
     def test_real_json_and_source_order(self):
         points = parse_document(self.data, self.source, 4)

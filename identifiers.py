@@ -26,9 +26,10 @@ def make_component_id(compound):
     inchi = compound.get("sStandardInChI")
     if inchi:
         return hashlib.sha256(inchi.encode("utf-8")).hexdigest()
-    names = compound.get("sCommonName") or ""
-    name = next(iter(names), "") if isinstance(names, list) else names
-    value = name + (compound.get("sFormulaMolec") or "")
+    names = compound.get("sCommonName")
+    name = (names[0] if names else None) if isinstance(names, list) else names
+    formula = compound.get("sFormulaMolec")
+    value = f"{name}_{formula}"
     return "UNRESOLVED_" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 

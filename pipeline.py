@@ -6,8 +6,9 @@ from identifiers import make_mixture_id
 from identifiers import make_dataset_id, make_record_id, normalize_source_file
 from reader import as_list, get_blocks
 from composition import component_order, apply_composition
-from vle_parser import extract_physical_points
-from extractor import get_constraints
+from vle_parser import extract_physical_points, empty_point, error_description
+from extractor import get_constraints, get_definitions
+from classification import classify_vle_point
 
 
 def load_catalog(path, links_path=None):
@@ -63,43 +64,116 @@ def load_datasets(path):
         return result
 
 
-def parse_document(data, source_file, block_number=None, catalog=None):
+def is_vle_candidate(block, orgs):
+    """Подтвердить бинарный VLE-набор по типу измерений и фазам составов."""
+    if len(orgs) not in (2, 3):
+        return False
+    variables, properties = get_definitions(block)
+    if any(term in (prop.get('description') or '').lower()
+           for prop in properties.values() for term in ('henry', 'ostwald', 'bunsen')):
+        return False
+    for prop in properties.values():
+        name = (prop.get('description') or '').lower()
+        if prop.get('group') == 'VaporPBoilingTAzeotropTandP':
+            return True
+        if any(term in name for term in ('boiling temperature', 'vapor pressure',
+                                         'vapour pressure', 'vapor or sublimation pressure',
+                                         'bubble point', 'dew point', 'azeotropic')):
+            return True
+    composition_phases = set()
+    for item in list(variables.values()) + list(properties.values()):
+        if (item.get('description') or '').strip().lower() == 'mole fraction':
+            phase = (item.get('phase') or '').strip().lower()
+            composition_phases.add('vapor' if phase in ('gas', 'vapour') else phase)
+    return {'liquid', 'vapor'} <= composition_phases
+
+
+def _parse_block(data, block, source_file, catalog, tolerant):
+    number = block['nPureOrMixtureDataNumber']
+    dataset_id = make_dataset_id(source_file, number)
+    metadata = (catalog or {}).get((source_file, str(number)))
+    if catalog is not None and metadata is None:
+        raise ValueError(f'Нет точного совпадения source_file/data_block в каталоге: {source_file}:{number}')
+    if metadata and metadata.get('dataset_id', dataset_id) != dataset_id:
+        raise ValueError('dataset_id каталога не соответствует соглашению SHA256')
+    orgs, ids = component_order(data, block, metadata)
+    compounds = {str(item['RegNum']['nOrgNum']): item for item in as_list(data.get('Compound'))}
+    component_ids = [ids[str(org)] for org in orgs]
+    mixture_id = make_mixture_id(component_ids) if len(component_ids) >= 2 else None
+    if metadata and metadata.get('mixture_id') and metadata['mixture_id'] != mixture_id:
+        raise ValueError('mixture_id каталога не соответствует составу блока')
+    phases = [phase['ePhase'] for phase in as_list(block.get('PhaseID')) if phase.get('ePhase')]
+    candidate = is_vle_candidate(block, orgs)
+    kinds = {c.get('type') for c in get_constraints(block)}
+    mode = 'unspecified'
+    if 'eTemperature' in kinds and 'ePressure' not in kinds:
+        mode = 'isothermal'
+    elif 'ePressure' in kinds and 'eTemperature' not in kinds:
+        mode = 'isobaric'
+    points = extract_physical_points(block, tolerant=tolerant)
+    for point in points:
+        point.update(
+            dataset_id=dataset_id, record_id=make_record_id(dataset_id, point['point_number']),
+            source_file=source_file, data_block=number,
+            doi=(data.get('Citation') or {}).get('sDOI'), mixture_id=mixture_id,
+            component_ids=component_ids, phases=phases, catalog_matched=metadata is not None,
+            experiment_mode=mode, vle_candidate=candidate,
+        )
+        try:
+            apply_composition(point, orgs, ids)
+            for index, org in enumerate(orgs, 1):
+                names = as_list(compounds.get(str(org), {}).get('sCommonName'))
+                point[f'component_{index}_name'] = names[0] if names else None
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            if not tolerant:
+                raise
+            point['parse_errors'].append(error_description(error))
+        point['vle_type'] = classify_vle_point(point)
+    return points
+
+
+def _failed_block_points(data, block, source_file, error):
+    """Сохранить номера исходных точек даже при ошибке описания всего блока."""
+    number = block.get('nPureOrMixtureDataNumber')
+    dataset_id = make_dataset_id(source_file, number)
+    points = []
+    for point_number, raw in enumerate(as_list(block.get('NumValues')), 1):
+        point = empty_point(point_number)
+        point.update(
+            source_file=source_file, data_block=number, dataset_id=dataset_id,
+            record_id=make_record_id(dataset_id, point_number),
+            doi=(data.get('Citation') or {}).get('sDOI'), raw_numvalues=raw,
+            raw_block_definition={key: value for key, value in block.items() if key != 'NumValues'},
+            component_ids=[], experiment_mode='unspecified',
+        )
+        point['parse_errors'].append(error_description(error))
+        points.append(point)
+    return points
+
+
+def parse_document(data, source_file, block_number=None, catalog=None, *, tolerant=False):
+    """Разобрать документ; tolerant сохраняет ошибочные записи для журнала."""
     source_file = normalize_source_file(source_file)
-    results, seen = [], set()
-    for block in get_blocks(data):
-        number = block['nPureOrMixtureDataNumber']
-        if str(number) in seen:
-            raise ValueError(f'Повторяется номер блока {number}')
-        seen.add(str(number))
+    blocks = get_blocks(data)
+    numbers = [str(block.get('nPureOrMixtureDataNumber')) for block in blocks]
+    results = []
+    selected = False
+    for block in blocks:
+        number = block.get('nPureOrMixtureDataNumber')
         if block_number is not None and str(number) != str(block_number):
             continue
-        metadata = (catalog or {}).get((source_file, str(number)))
-        if catalog is not None and metadata is None:
-            raise ValueError(f'Нет точного совпадения source_file/data_block в каталоге: {source_file}:{number}')
-        dataset_id = make_dataset_id(source_file, number)
-        if metadata and metadata.get('dataset_id', dataset_id) != dataset_id:
-            raise ValueError('dataset_id каталога не соответствует соглашению SHA256')
-        orgs, ids = component_order(data, block, metadata)
-        component_ids = [ids[str(org)] for org in orgs]
-        mixture_id = make_mixture_id(component_ids) if len(component_ids) >= 2 else None
-        if metadata and metadata.get('mixture_id') and metadata['mixture_id'] != mixture_id:
-            raise ValueError('mixture_id каталога не соответствует составу блока')
-        phases = [phase['ePhase'] for phase in as_list(block.get('PhaseID')) if phase.get('ePhase')]
-        for point in extract_physical_points(block):
-            point.update(dataset_id=dataset_id, record_id=make_record_id(dataset_id, point['point_number']),
-                         source_file=source_file, data_block=number,
-                         doi=(data.get('Citation') or {}).get('sDOI'),
-                         mixture_id=mixture_id, component_ids=component_ids, phases=phases,
-                         catalog_matched=metadata is not None)
-            apply_composition(point, orgs, ids)
-            point['experiment_mode'] = 'unspecified'
-            kinds = {c.get('type') for c in get_constraints(block)}
-            if 'eTemperature' in kinds and 'ePressure' not in kinds:
-                point['experiment_mode'] = 'isothermal'
-            elif 'ePressure' in kinds and 'eTemperature' not in kinds:
-                point['experiment_mode'] = 'isobaric'
-            results.append(point)
-    if block_number is not None and str(block_number) not in seen:
+        selected = True
+        try:
+            if number is None:
+                raise ValueError('Не указан исходный nPureOrMixtureDataNumber')
+            if numbers.count(str(number)) != 1:
+                raise ValueError(f'Повторяется номер блока {number}')
+            results.extend(_parse_block(data, block, source_file, catalog, tolerant))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            if not tolerant:
+                raise
+            results.extend(_failed_block_points(data, block, source_file, error))
+    if block_number is not None and not selected:
         raise ValueError(f'Не найден блок {block_number}')
     return results
 

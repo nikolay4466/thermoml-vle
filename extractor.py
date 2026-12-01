@@ -17,15 +17,20 @@ def variable_info(item):
 
 
 def property_info(item):
-    groups = item.get("Property-MethodID", {}).get("PropertyGroup", {})
+    method = item.get("Property-MethodID", {})
+    groups = method.get("PropertyGroup", {})
     group_name = next((k for k in groups if k != "tml_elements"), None)
     group_data = groups.get(group_name, {}) if group_name else {}
 
+    nested_org = method.get("RegNum", {}).get("nOrgNum")
+    outer_org = item.get("RegNum", {}).get("nOrgNum")
+    if nested_org is not None and outer_org is not None and str(nested_org) != str(outer_org):
+        raise ValueError("Противоречащие номера компонента в Property и Property-MethodID")
     return {
         "group": group_name,
         "description": group_data.get("ePropName"),
         "phase": item.get("PropPhaseID", {}).get("ePropPhase"),
-        "nOrgNum": item.get("RegNum", {}).get("nOrgNum"),
+        "nOrgNum": nested_org if nested_org is not None else outer_org,
     }
 
 
@@ -67,40 +72,41 @@ def get_constraints(block):
             "phase": item.get("ConstraintPhaseID", {}).get("eConstraintPhase"),
             "nOrgNum": constraint_id.get("RegNum", {}).get("nOrgNum"),
             "value": item.get("nConstraintValue"),
+            "raw": item,
         })
 
     return constraints
 
 
+def extract_point(raw_point, point_number, variables, properties):
+    """Связать значения одного NumValues с определениями его блока."""
+    point = {"point_number": point_number, "variables": [], "properties": []}
+    for item in as_list(raw_point.get("VariableValue")):
+        number = item["nVarNumber"]
+        if number not in variables:
+            raise ValueError(f"Точка {point_number}: неизвестный nVarNumber={number}")
+        point["variables"].append({
+            "number": number,
+            "value": item.get("nVarValue"),
+            "raw": item,
+            **variables[number],
+        })
+    for item in as_list(raw_point.get("PropertyValue")):
+        number = item["nPropNumber"]
+        if number not in properties:
+            raise ValueError(f"Точка {point_number}: неизвестный nPropNumber={number}")
+        point["properties"].append({
+            "number": number,
+            "value": item.get("nPropValue"),
+            "uncertainty": item.get("CombinedUncertainty"),
+            "raw": item,
+            **properties[number],
+        })
+    return point
+
+
 def extract_points(block):
     """Собрать значения в рамках каждого NumValues, сохранив описания."""
     variables, properties = get_definitions(block)
-    points = []
-
-    for point_number, raw_point in enumerate(as_list(block.get("NumValues")), 1):
-        point = {"point_number": point_number, "variables": [], "properties": []}
-
-        for item in as_list(raw_point.get("VariableValue")):
-            number = item["nVarNumber"]
-            if number not in variables:
-                raise ValueError(f"Точка {point_number}: неизвестный nVarNumber={number}")
-            point["variables"].append({
-                "number": number,
-                "value": item.get("nVarValue"),
-                **variables[number],
-            })
-
-        for item in as_list(raw_point.get("PropertyValue")):
-            number = item["nPropNumber"]
-            if number not in properties:
-                raise ValueError(f"Точка {point_number}: неизвестный nPropNumber={number}")
-            point["properties"].append({
-                "number": number,
-                "value": item.get("nPropValue"),
-                "uncertainty": item.get("CombinedUncertainty"),
-                **properties[number],
-            })
-
-        points.append(point)
-
-    return points
+    return [extract_point(raw, number, variables, properties)
+            for number, raw in enumerate(as_list(block.get("NumValues")), 1)]
