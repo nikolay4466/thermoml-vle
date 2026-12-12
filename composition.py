@@ -1,4 +1,6 @@
 """Явное сопоставление nOrgNum с порядком компонентов; исходные доли сохраняются."""
+import math
+
 from reader import as_list
 from identifiers import make_component_id
 
@@ -56,6 +58,17 @@ def apply_composition(point, orgs, ids):
             if point[key] is not None:
                 point['origins'][key] = list(point['origins'].get(f'{field}[{org}]', []))
         if len(orgs) == 3:
+            keys = [f'{phase}{i}' for i in range(1, 4)]
+            missing = [key for key in keys if point[key] is None]
+            known = [key for key in keys if point[key] is not None]
+            if len(missing) == 1 and all(
+                isinstance(point[key], (int, float)) and not isinstance(point[key], bool)
+                and math.isfinite(point[key]) and 0 <= point[key] <= 1
+                for key in known
+            ):
+                key = missing[0]
+                point[key] = 1 - sum(point[other] for other in known)
+                point['origins'][key] = ['derived: 1 - ' + ' - '.join(known)]
             continue
         for i, other in [(1, 2), (2, 1)]:
             key, other_key = f'{phase}{i}', f'{phase}{other}'

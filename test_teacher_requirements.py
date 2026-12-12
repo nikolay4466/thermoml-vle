@@ -87,6 +87,7 @@ class TeacherRequirementsTests(unittest.TestCase):
         data = ternary_document()
         block = data['PureOrMixtureData'][0]
         block['NumValues'][0]['VariableValue'].pop()
+        block['NumValues'][0]['VariableValue'].pop()
         point = parse_document(data, 'source.json')[0]
         self.assertIsNone(point['x2'])
         result = process_points([point])
