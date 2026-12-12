@@ -2,7 +2,7 @@
 import csv
 import json
 from pathlib import Path
-from identifiers import make_mixture_id
+from identifiers import make_mixture_id, make_component_identity
 from identifiers import make_dataset_id, make_record_id, normalize_source_file
 from reader import as_list, get_blocks
 from composition import component_order, apply_composition
@@ -99,6 +99,9 @@ def _parse_block(data, block, source_file, catalog, tolerant):
     orgs, ids = component_order(data, block, metadata)
     compounds = {str(item['RegNum']['nOrgNum']): item for item in as_list(data.get('Compound'))}
     component_ids = [ids[str(org)] for org in orgs]
+    component_statuses = {
+        str(org): make_component_identity(compounds.get(str(org), {}))[1] for org in orgs
+    }
     mixture_id = make_mixture_id(component_ids) if len(component_ids) >= 2 else None
     if metadata and metadata.get('mixture_id') and metadata['mixture_id'] != mixture_id:
         raise ValueError('mixture_id каталога не соответствует составу блока')
@@ -122,6 +125,9 @@ def _parse_block(data, block, source_file, catalog, tolerant):
         try:
             apply_composition(point, orgs, ids)
             for index, org in enumerate(orgs, 1):
+                point[f'component_{index}_status'] = (
+                    'unresolved' if component_statuses[str(org)] == 'unresolved' else 'resolved'
+                )
                 names = as_list(compounds.get(str(org), {}).get('sCommonName'))
                 point[f'component_{index}_name'] = names[0] if names else None
         except (ValueError, KeyError, TypeError, AttributeError) as error:

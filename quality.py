@@ -162,7 +162,9 @@ def validate_point(point, sum_tolerance=SUM_TOL):
                                  error.get("issue_code", "parse_error"), error.get("value"),
                                  error.get("issue_description", "Не удалось однозначно собрать точку")))
     issues.extend(_scan_unmapped(point))
-    if any(str(value).startswith("UNRESOLVED_") for value in point.get("component_ids") or []):
+    if (any(str(value).startswith("UNRESOLVED_") for value in point.get("component_ids") or [])
+            or any(point.get(f"component_{index}_status") == "unresolved"
+                   for index in range(1, component_count(point) + 1))):
         issues.append(make_issue(point, "component_ids", "unresolved_component", point.get("component_ids"),
                                  "Химическая идентификация компонента требует проверки"))
     return issues

@@ -1,5 +1,6 @@
 """Стабильные идентификаторы; source_file задаётся относительно корня архива."""
 import hashlib
+import logging
 from pathlib import PurePosixPath
 
 
@@ -19,18 +20,32 @@ def make_dataset_id(source_file, data_block):
 def make_record_id(dataset_id, point_number):
     return hashlib.sha256(f"{dataset_id}:{point_number}".encode("utf-8")).hexdigest()
 
-def make_component_id(compound):
-    key = compound.get("sStandardInChIKey")
+def make_component_identity(compound):
+    """Вернуть component_id и статус по правилам первой пары."""
+    key = (compound.get("sStandardInChIKey") or "").strip().upper()
     if key and len(key) == 27:
-        return key
-    inchi = compound.get("sStandardInChI")
+        return key, "verified"
+    inchi = (compound.get("sStandardInChI") or "").strip()
     if inchi:
-        return hashlib.sha256(inchi.encode("utf-8")).hexdigest()
+        status = "unresolved" if key else "verified"
+        return hashlib.sha256(inchi.encode("utf-8")).hexdigest(), status
     names = compound.get("sCommonName")
     name = (names[0] if names else None) if isinstance(names, list) else names
-    formula = compound.get("sFormulaMolec")
+    name = (name or "").strip()
+    formula = (compound.get("sFormulaMolec") or "").strip()
     value = f"{name}_{formula}"
-    return "UNRESOLVED_" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return "UNRESOLVED_" + hashlib.sha256(value.encode("utf-8")).hexdigest(), "unresolved"
+
+
+def make_component_id(compound):
+    """Сохранить строковый интерфейс для существующих модулей парсера."""
+    component_id, status = make_component_identity(compound)
+    if status == "unresolved" and not component_id.startswith("UNRESOLVED_"):
+        logging.getLogger(__name__).warning(
+            "Повреждён InChIKey: component_id=%s получен из InChI, identity_status=unresolved",
+            component_id,
+        )
+    return component_id
 
 
 def make_mixture_id(component_ids):

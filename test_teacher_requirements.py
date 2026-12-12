@@ -46,7 +46,8 @@ class TeacherRequirementsTests(unittest.TestCase):
     def test_fallback_matches_first_pair_including_missing_fields(self):
         for name, formula in (('water', 'H2O'), (None, None), ('', None), (None, 'C2H6O')):
             compound = {'sCommonName': [name] if name is not None else [], 'sFormulaMolec': formula}
-            expected = 'UNRESOLVED_' + hashlib.sha256(f'{name}_{formula}'.encode()).hexdigest()
+            expected = 'UNRESOLVED_' + hashlib.sha256(
+                f'{(name or "").strip()}_{(formula or "").strip()}'.encode()).hexdigest()
             self.assertEqual(make_component_id(compound), expected)
 
     def test_classification_is_separate_from_qc(self):
